@@ -314,7 +314,10 @@ class AddOn extends \GFFeedAddOn
             return false;
         }
 
-        [$fields, $files] = $this->buildPayload($feed, $entry, $form);
+        $language = self::entryLanguage($entry);
+        $form = self::formInLanguage($form, $language);
+
+        [$fields, $files] = $this->buildPayload($feed, $entry, $form, $language);
 
         $fields = apply_filters('genero/elisa_desk/fields', $fields, $entry, $form, $feed);
         $files = apply_filters('genero/elisa_desk/files', $files, $entry, $form, $feed);
@@ -391,7 +394,7 @@ class AddOn extends \GFFeedAddOn
      * @param  array<string, mixed>  $form
      * @return array{0: array<string, string>, 1: list<array{name: string, path: string, filename: string, contentType: string}>}
      */
-    private function buildPayload(array $feed, array $entry, array $form): array
+    private function buildPayload(array $feed, array $entry, array $form, string $language): array
     {
         $mappings = \GFAddOn::get_dynamic_field_map_fields($feed, 'fields');
 
@@ -457,7 +460,7 @@ class AddOn extends \GFFeedAddOn
                 $inquiryTypeRawValue,
                 (string) rgars($feed, 'meta/complaintValue'),
             ),
-            'language' => self::currentLanguage(),
+            'language' => $language,
             'source_site' => $this->resolveSourceSite(),
         ];
 
@@ -601,10 +604,82 @@ class AddOn extends \GFFeedAddOn
         }
     }
 
+    /**
+     * The language of the page the form was sent from.
+     *
+     * Feeds run in GF's async queue, a background request where Polylang has
+     * no current language, so the current one would be the default language
+     * for every entry.
+     *
+     * @param  array<string, mixed>  $entry
+     */
+    private static function entryLanguage(array $entry): string
+    {
+        if (function_exists('PLL') && isset(PLL()->links_model)) {
+            $lang = PLL()->links_model->get_language_from_url((string) rgar($entry, 'source_url'));
+            if (is_string($lang) && $lang !== '') {
+                return $lang;
+            }
+        }
+
+        return self::currentLanguage();
+    }
+
+    /**
+     * Reloads the form with `$language` as Polylang's current language.
+     *
+     * Sites fill product dropdowns on `gform_form_post_get_meta` for the
+     * current language, and `{Tuote:16}` in the title resolves the stored ERP
+     * code against those choices. In the async queue that was the default
+     * language, so Swedish claims got Finnish product names.
+     *
+     * @param  array<string, mixed>  $form
+     * @return array<string, mixed>
+     */
+    private static function formInLanguage(array $form, string $language): array
+    {
+        if (! function_exists('PLL') || $language === '' || $language === pll_current_language('slug')) {
+            return $form;
+        }
+
+        $target = PLL()->model->get_language($language);
+        if (! $target) {
+            return $form;
+        }
+
+        $formId = (int) rgar($form, 'id');
+        $previous = PLL()->curlang;
+        PLL()->curlang = $target;
+        self::flushFormCache($formId);
+        $reloaded = \GFAPI::get_form($formId);
+        PLL()->curlang = $previous;
+        // Don't leave the reloaded form cached for the rest of the request.
+        self::flushFormCache($formId);
+
+        return $reloaded ?: $form;
+    }
+
+    private static function flushFormCache(int $formId): void
+    {
+        global $_fields;
+
+        \GFFormsModel::flush_current_forms();
+
+        // GFFormsModel::get_field(), which merge tags use, caches field objects
+        // by form and field ID in this global, whatever form it's handed.
+        foreach (array_keys((array) $_fields) as $key) {
+            if (str_starts_with((string) $key, $formId.'_')) {
+                unset($_fields[$key]);
+            }
+        }
+    }
+
     private static function currentLanguage(): string
     {
         if (function_exists('pll_current_language')) {
-            $lang = pll_current_language('slug');
+            // No current language in the async queue; a URL without a language
+            // directory is the default language when it's hidden from URLs.
+            $lang = pll_current_language('slug') ?: pll_default_language('slug');
             if (is_string($lang) && $lang !== '') {
                 return $lang;
             }
