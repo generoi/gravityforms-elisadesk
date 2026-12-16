@@ -46,6 +46,7 @@ class Client
             'headers' => $headers,
             'body' => $body->build(),
             'timeout' => $timeout,
+            'redirection' => 0,
         ]);
     }
 
