@@ -707,19 +707,7 @@ class AddOn extends \GFFeedAddOn
             return [];
         }
 
-        $files = [];
-        foreach ($urls as $url) {
-            $url = (string) $url;
-            if ($url === '' || strpos($url, $baseurl) !== 0) {
-                continue;
-            }
-            $path = $basedir.substr($url, strlen($baseurl));
-            if (is_readable($path) && is_file($path)) {
-                $files[] = $path;
-            }
-        }
-
-        return $files;
+        return PayloadBuilder::resolveLocalFiles($urls, $baseurl, $basedir);
     }
 
     private static function mimeFor(string $path): string

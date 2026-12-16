@@ -91,4 +91,52 @@ class PayloadBuilder
 
         return [$value];
     }
+
+    /**
+     * Maps upload URLs to readable local files strictly contained within the
+     * uploads directory. Rejects prefix collisions (e.g. uploads-other/), path
+     * traversal (../ or %2e%2e%2f), null bytes, and symlinks pointing outside
+     * $basedir.
+     *
+     * @param  list<string>  $urls
+     * @return list<string>
+     */
+    public static function resolveLocalFiles(array $urls, string $baseurl, string $basedir): array
+    {
+        if ($urls === [] || $baseurl === '' || $basedir === '') {
+            return [];
+        }
+
+        $realBase = realpath($basedir);
+        if ($realBase === false || ! is_dir($realBase)) {
+            return [];
+        }
+
+        $urlPrefix = rtrim($baseurl, '/').'/';
+        $dirPrefix = rtrim($realBase, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR;
+
+        $files = [];
+        foreach ($urls as $url) {
+            $url = (string) $url;
+            if (! str_starts_with($url, $urlPrefix)) {
+                continue;
+            }
+
+            $relative = rawurldecode(substr($url, strlen($urlPrefix)));
+            if ($relative === '' || str_contains($relative, "\0")) {
+                continue;
+            }
+
+            $resolved = realpath($realBase.DIRECTORY_SEPARATOR.$relative);
+            if ($resolved === false || ! str_starts_with($resolved, $dirPrefix)) {
+                continue;
+            }
+
+            if (is_file($resolved) && is_readable($resolved)) {
+                $files[] = $resolved;
+            }
+        }
+
+        return $files;
+    }
 }

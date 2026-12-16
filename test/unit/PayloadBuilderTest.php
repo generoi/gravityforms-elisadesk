@@ -155,4 +155,48 @@ class PayloadBuilderTest extends TestCase
     {
         $this->assertSame([], PayloadBuilder::collectAttachmentUrls(''));
     }
+
+    // -- resolveLocalFiles() --
+
+    public function test_resolve_local_files_accepts_contained_files_and_rejects_traversal(): void
+    {
+        $root = sys_get_temp_dir().'/elisadesk-test-'.bin2hex(random_bytes(4));
+        $uploads = $root.'/uploads';
+        $sibling = $root.'/uploads-evil';
+        mkdir($uploads.'/gravity_forms', 0755, true);
+        mkdir($sibling, 0755, true);
+
+        $validFile = $uploads.'/gravity_forms/photo.jpg';
+        $encodedFile = $uploads.'/gravity_forms/my photo.jpg';
+        $outsideFile = $root.'/secret.env';
+        $siblingFile = $sibling.'/leak.txt';
+        file_put_contents($validFile, 'img');
+        file_put_contents($encodedFile, 'img2');
+        file_put_contents($outsideFile, 'SECRET=1');
+        file_put_contents($siblingFile, 'LEAK');
+
+        $baseurl = 'https://snellman.fi/app/uploads';
+
+        try {
+            $resolved = PayloadBuilder::resolveLocalFiles([
+                $baseurl.'/gravity_forms/photo.jpg',
+                $baseurl.'/gravity_forms/my%20photo.jpg',
+                $baseurl.'/../secret.env',
+                $baseurl.'/%2e%2e/secret.env',
+                $baseurl.'-evil/leak.txt',
+                'https://evil.example/gravity_forms/photo.jpg',
+            ], $baseurl, $uploads);
+
+            $this->assertSame([realpath($validFile), realpath($encodedFile)], $resolved);
+        } finally {
+            @unlink($validFile);
+            @unlink($encodedFile);
+            @unlink($outsideFile);
+            @unlink($siblingFile);
+            @rmdir($uploads.'/gravity_forms');
+            @rmdir($uploads);
+            @rmdir($sibling);
+            @rmdir($root);
+        }
+    }
 }
